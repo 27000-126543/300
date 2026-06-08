@@ -1,12 +1,27 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
 import { GameState } from '../App'
 import { Concert, Trainee, Danmaku } from '../types'
-import { joinConcert, leaveConcert, sendDanmaku, onConcertTick, onDanmaku, sendSupport, onConcertEvent } from '../socket'
+import {
+  joinConcert, leaveConcert, sendDanmaku,
+  onConcertTick, onConcertTickGlobal, onDanmaku, sendSupport,
+  onConcertEvent, onSupportUpdate
+} from '../socket'
 
 interface Props {
   gameState: GameState
   updateCompany: (company: any) => void
+}
+
+interface PerformerRanking {
+  id: string
+  name: string
+  companyId: string
+  companyName: string
+  overallRating: number
+  supportContributed: number
+  fansGrowth: number
+  revenue: number
 }
 
 export default function ConcertPage({ gameState, updateCompany }: Props) {
@@ -16,36 +31,15 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
   const [selectedPerformers, setSelectedPerformers] = useState<string[]>([])
   const [danmakuInput, setDanmakuInput] = useState('')
   const [liveDanmaku, setLiveDanmaku] = useState<Danmaku[]>([])
-  const [concertStatus, setConcertStatus] = useState<Record<string, any>>({})
-  const [tab, setTab] = useState<'create' | 'live' | 'joint'>('create')
+  const [tab, setTab] = useState<'create' | 'live' | 'joint' | 'daily'>('create')
   const [partnerCompanyId, setPartnerCompanyId] = useState('')
+  const [dailyConcert, setDailyConcert] = useState<Concert | null>(null)
+  const [performerRankings, setPerformerRankings] = useState<PerformerRanking[]>([])
   const danmakuRef = useRef<HTMLDivElement>(null)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const selectedConcertIdRef = useRef<string | null>(null)
 
-  useEffect(() => {
-    loadData()
-
-    onConcertTick((data: any) => {
-      setConcertStatus(prev => ({ ...prev, [data.concertId || 'current']: data }))
-    })
-
-    onDanmaku((data: Danmaku) => {
-      setLiveDanmaku(prev => [...prev.slice(-50), data])
-    })
-
-    onConcertEvent((data: any) => {
-      loadData()
-    })
-
-    return () => { leaveConcert('') }
-  }, [])
-
-  useEffect(() => {
-    if (danmakuRef.current) {
-      danmakuRef.current.scrollTop = danmakuRef.current.scrollHeight
-    }
-  }, [liveDanmaku])
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       if (gameState.companyId) {
         const trainees = await api.getCompanyTrainees(gameState.companyId)
@@ -54,7 +48,142 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
       const active = await api.getActiveConcerts()
       setActiveConcerts(active)
     } catch (e) { /* ignore */ }
-  }
+  }, [gameState.companyId])
+
+  const loadDailyConcert = useCallback(async () => {
+    try {
+      const concert = await api.getDailyConcert()
+      setDailyConcert(concert)
+    } catch (e) { /* ignore */ }
+  }, [])
+
+  const buildPerformerRankings = useCallback(async (concert: Concert) => {
+    if (!concert || concert.performerIds.length === 0) {
+      setPerformerRankings([])
+      return
+    }
+    try {
+      const allTrainees: Trainee[] = [...myTrainees]
+      if (gameState.companyId) {
+        try {
+          const companyTrainees = await api.getCompanyTrainees(gameState.companyId)
+          for (const t of companyTrainees) {
+            if (!allTrainees.some(at => at.id === t.id)) allTrainees.push(t)
+          }
+        } catch (_e) { /* ignore */ }
+      }
+      const rankings: PerformerRanking[] = concert.performerIds.map(pid => {
+        const trainee = allTrainees.find(t => t.id === pid)
+        return {
+          id: pid,
+          name: trainee?.name || `练习生#${pid.slice(-4)}`,
+          companyId: trainee?.companyId || concert.hostCompanyId,
+          companyName: '',
+          overallRating: trainee?.overallRating || 0,
+          supportContributed: concert.supportValue,
+          fansGrowth: concert.fansCount,
+          revenue: concert.revenue,
+        }
+      })
+      setPerformerRankings(rankings)
+    } catch (e) { /* ignore */ }
+  }, [myTrainees, gameState.companyId])
+
+  const fetchSelectedConcert = useCallback(async () => {
+    const id = selectedConcertIdRef.current
+    if (!id) return
+    try {
+      const concert = await api.getConcert(id)
+      if (selectedConcertIdRef.current === id) {
+        setSelectedConcert(concert)
+      }
+    } catch (e) { /* ignore */ }
+  }, [])
+
+  useEffect(() => {
+    loadData()
+    loadDailyConcert()
+
+    onConcertTick((data: any) => {
+      const id = data.concertId
+      if (!id) return
+      setSelectedConcert(prev => {
+        if (prev && prev.id === id) {
+          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+        }
+        return prev
+      })
+      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue } : c))
+    })
+
+    onConcertTickGlobal((data: any) => {
+      const id = data.concertId
+      if (!id) return
+      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue } : c))
+      setDailyConcert(prev => prev && prev.id === id ? { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue } : prev)
+      setSelectedConcert(prev => {
+        if (prev && prev.id === id) {
+          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+        }
+        return prev
+      })
+    })
+
+    onSupportUpdate((data: any) => {
+      setSelectedConcert(prev => {
+        if (!prev) return prev
+        return { ...prev, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+      })
+    })
+
+    onDanmaku((data: Danmaku) => {
+      setLiveDanmaku(prev => [...prev.slice(-50), data])
+    })
+
+    onConcertEvent((_data: any) => {
+      loadData()
+      loadDailyConcert()
+    })
+
+    return () => { leaveConcert('') }
+  }, [])
+
+  useEffect(() => {
+    selectedConcertIdRef.current = selectedConcert?.id ?? null
+  }, [selectedConcert?.id])
+
+  useEffect(() => {
+    if (danmakuRef.current) {
+      danmakuRef.current.scrollTop = danmakuRef.current.scrollHeight
+    }
+  }, [liveDanmaku])
+
+  useEffect(() => {
+    if (selectedConcert && selectedConcert.status === 'live') {
+      if (pollRef.current) clearInterval(pollRef.current)
+      pollRef.current = setInterval(fetchSelectedConcert, 5000)
+      return () => {
+        if (pollRef.current) clearInterval(pollRef.current)
+        pollRef.current = null
+      }
+    } else {
+      if (pollRef.current) clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+  }, [selectedConcert?.id, selectedConcert?.status === 'live', fetchSelectedConcert])
+
+  useEffect(() => {
+    if (selectedConcert && selectedConcert.status === 'live') {
+      joinConcert(selectedConcert.id)
+      fetchSelectedConcert()
+    }
+  }, [selectedConcert?.id, selectedConcert?.status === 'live'])
+
+  useEffect(() => {
+    if (selectedConcert && selectedConcert.status === 'live') {
+      buildPerformerRankings(selectedConcert)
+    }
+  }, [selectedConcert?.id, selectedConcert?.fansCount, selectedConcert?.supportValue, selectedConcert?.revenue])
 
   const handleCreateConcert = async () => {
     if (!gameState.companyId || selectedPerformers.length === 0) return
@@ -86,6 +215,7 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
       leaveConcert(concertId)
       setSelectedConcert(null)
       setLiveDanmaku([])
+      setPerformerRankings([])
       updateCompany(await api.getCompany(gameState.companyId!))
       loadData()
     } catch (e: any) {
@@ -117,31 +247,95 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
     sendSupport(selectedConcert.id, amount)
   }
 
+  const handleJoinConcert = (concert: Concert) => {
+    setSelectedConcert(concert)
+    joinConcert(concert.id)
+    setTab('live')
+  }
+
   const togglePerformer = (id: string) => {
     setSelectedPerformers(prev =>
       prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]
     )
   }
 
-  const status = selectedConcert ? concertStatus[selectedConcert.id] : null
+  const isJointConcert = (c: Concert) => c.jointCompanyIds && c.jointCompanyIds.length > 0
+
+  const renderLiveRanking = () => {
+    if (performerRankings.length === 0) return null
+    return (
+      <div className="glass-panel p-4">
+        <h3 className="font-bold text-white mb-3">🏆 实时演出排名</h3>
+        <div className="space-y-2">
+          {performerRankings
+            .sort((a, b) => b.overallRating - a.overallRating)
+            .map((p, idx) => (
+              <div key={p.id} className="flex items-center gap-3 bg-white/5 rounded-lg p-3">
+                <span className={`text-lg font-bold w-8 text-center ${idx === 0 ? 'text-yellow-400' : idx === 1 ? 'text-gray-300' : idx === 2 ? 'text-amber-600' : 'text-gray-500'}`}>
+                  {idx + 1}
+                </span>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-white">{p.name}</span>
+                    <span className="text-xs text-gray-400">{p.companyName || '—'}</span>
+                  </div>
+                  <div className="flex gap-4 text-xs text-gray-400 mt-1">
+                    <span>实力 {p.overallRating}</span>
+                    <span>粉丝 +{p.fansGrowth.toLocaleString()}</span>
+                    <span>应援 {p.supportContributed.toLocaleString()}</span>
+                    <span>收入 ¥{p.revenue.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+        </div>
+      </div>
+    )
+  }
+
+  const renderConcertCard = (c: Concert) => (
+    <div
+      key={c.id}
+      className="glass-panel p-4 cursor-pointer hover:bg-white/5 transition-all"
+      onClick={() => handleJoinConcert(c)}
+    >
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-white">{c.name}</span>
+          {isJointConcert(c) && (
+            <span className="text-xs text-blue-400 px-2 py-0.5 rounded bg-blue-500/20">联名</span>
+          )}
+          {c.status === 'live' && (
+            <span className="text-xs text-red-400 pulse-glow px-2 py-0.5 rounded bg-red-500/20">直播中</span>
+          )}
+          {c.status === 'preparing' && (
+            <span className="text-xs text-yellow-400 px-2 py-0.5 rounded bg-yellow-500/20">准备中</span>
+          )}
+        </div>
+        <div className="text-sm text-gray-400">
+          观众 {c.fansCount.toLocaleString()} · 应援 {c.supportValue.toLocaleString()}
+        </div>
+      </div>
+    </div>
+  )
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 animate-slide-up">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-white">🎤 演唱会</h1>
-        <button onClick={loadData} className="btn-secondary text-sm">🔄 刷新</button>
+        <button onClick={() => { loadData(); loadDailyConcert() }} className="btn-secondary text-sm">🔄 刷新</button>
       </div>
 
-      <div className="flex gap-2">
-        {['create', 'joint', 'live'].map(t => (
+      <div className="flex gap-2 flex-wrap">
+        {(['create', 'joint', 'live', 'daily'] as const).map(t => (
           <button
             key={t}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               tab === t ? 'bg-gradient-to-r from-idol-pink/20 to-idol-purple/20 text-white border border-idol-pink/30' : 'text-gray-400 hover:text-white bg-white/5'
             }`}
-            onClick={() => setTab(t as any)}
+            onClick={() => setTab(t)}
           >
-            {t === 'create' ? '🎤 创建演唱会' : t === 'joint' ? '🤝 联名演唱会' : '📺 正在直播'}
+            {t === 'create' ? '🎤 创建演唱会' : t === 'joint' ? '🤝 联名演唱会' : t === 'daily' ? '🌍 全服演唱会' : '📺 正在直播'}
           </button>
         ))}
       </div>
@@ -211,6 +405,53 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
         </div>
       )}
 
+      {tab === 'daily' && (
+        <div className="space-y-4">
+          {dailyConcert ? (
+            <div className="glass-panel p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-xl font-bold text-white">{dailyConcert.name}</h2>
+                  <div className="flex gap-3 mt-1 text-sm text-gray-400">
+                    <span>观众 {dailyConcert.fansCount.toLocaleString()}</span>
+                    <span>应援 {dailyConcert.supportValue.toLocaleString()}</span>
+                    <span>收入 ¥{dailyConcert.revenue.toLocaleString()}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {dailyConcert.status === 'live' && (
+                    <span className="text-xs text-red-400 pulse-glow px-3 py-1 rounded-full bg-red-500/20">🔴 直播中</span>
+                  )}
+                  {dailyConcert.status === 'preparing' && (
+                    <span className="text-xs text-yellow-400 px-3 py-1 rounded-full bg-yellow-500/20">准备中</span>
+                  )}
+                  {dailyConcert.status === 'ended' && (
+                    <span className="text-xs text-gray-400 px-3 py-1 rounded-full bg-gray-500/20">已结束</span>
+                  )}
+                  {dailyConcert.status !== 'ended' && (
+                    <button
+                      className="btn-idol text-sm"
+                      onClick={() => handleJoinConcert(dailyConcert)}
+                    >
+                      加入观看
+                    </button>
+                  )}
+                </div>
+              </div>
+              {dailyConcert.performerIds.length > 0 && (
+                <div className="text-sm text-gray-400">
+                  表演者: {dailyConcert.performerIds.length}人
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="glass-panel p-8 text-center text-gray-500">
+              暂无全服演唱会，请稍后再来查看
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === 'live' && (
         <div className="space-y-4">
           {selectedConcert ? (
@@ -219,19 +460,19 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
                 <div className="glass-panel p-4 text-center">
                   <div className="text-gray-400 text-xs">在线观众</div>
                   <div className="text-2xl font-bold text-idol-pink">
-                    {(status?.fansCount || selectedConcert.fansCount || 0).toLocaleString()}
+                    {selectedConcert.fansCount.toLocaleString()}
                   </div>
                 </div>
                 <div className="glass-panel p-4 text-center">
                   <div className="text-gray-400 text-xs">应援值</div>
                   <div className="text-2xl font-bold text-idol-gold">
-                    {(status?.supportValue || selectedConcert.supportValue || 0).toLocaleString()}
+                    {selectedConcert.supportValue.toLocaleString()}
                   </div>
                 </div>
                 <div className="glass-panel p-4 text-center">
                   <div className="text-gray-400 text-xs">收入</div>
                   <div className="text-2xl font-bold text-idol-blue">
-                    ¥{(status?.revenue || selectedConcert.revenue || 0).toLocaleString()}
+                    ¥{selectedConcert.revenue.toLocaleString()}
                   </div>
                 </div>
                 <div className="glass-panel p-4 text-center">
@@ -241,6 +482,8 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
                   </div>
                 </div>
               </div>
+
+              {renderLiveRanking()}
 
               <div className="glass-panel p-4">
                 <h3 className="font-bold text-white mb-3">💬 弹幕互动</h3>
@@ -291,26 +534,7 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
                 <div>
                   <h3 className="font-bold text-white mb-3">📺 正在进行的演唱会</h3>
                   <div className="space-y-2">
-                    {activeConcerts.map(c => (
-                      <div
-                        key={c.id}
-                        className="glass-panel p-4 cursor-pointer hover:bg-white/5 transition-all"
-                        onClick={() => {
-                          setSelectedConcert(c)
-                          joinConcert(c.id)
-                        }}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="font-bold text-white">{c.name}</span>
-                            <span className="text-xs text-red-400 ml-2 pulse-glow px-2 py-0.5 rounded bg-red-500/20">直播中</span>
-                          </div>
-                          <div className="text-sm text-gray-400">
-                            观众 {c.fansCount.toLocaleString()} · 应援 {c.supportValue.toLocaleString()}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                    {activeConcerts.map(c => renderConcertCard(c))}
                   </div>
                 </div>
               )}

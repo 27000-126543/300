@@ -32,6 +32,14 @@ export function onTradeUpdate(callback: (data: any) => void) {
   getSocket().on('trade-sold', callback)
 }
 
+export function onConcertTickGlobal(callback: (data: any) => void) {
+  getSocket().on('concert-tick-global', callback)
+}
+
+export function onSupportUpdate(callback: (data: any) => void) {
+  getSocket().on('support-update', callback)
+}
+
 export function onConcertEvent(callback: (data: any) => void) {
   getSocket().on('concert-started', callback)
   getSocket().on('concert-ended', callback)

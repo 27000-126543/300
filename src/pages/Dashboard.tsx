@@ -13,6 +13,10 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
   const [announcements, setAnnouncements] = useState<any[]>([])
   const [trainees, setTrainees] = useState<Trainee[]>([])
   const [events, setEvents] = useState<any[]>([])
+  const [inviteName, setInviteName] = useState('')
+  const [inviteRole, setInviteRole] = useState('agent')
+  const [inviteLoading, setInviteLoading] = useState(false)
+  const [pendingExpenses, setPendingExpenses] = useState<any[]>([])
 
   useEffect(() => {
     loadData()
@@ -33,6 +37,45 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
         const t = await api.getCompanyTrainees(gameState.companyId)
         setTrainees(t)
       } catch (e) { /* ignore */ }
+      try {
+        const expenses = await api.getPendingExpenses(gameState.companyId)
+        setPendingExpenses(expenses)
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  const handleInvite = async () => {
+    if (!gameState.companyId || !gameState.playerId || !inviteName.trim()) return
+    setInviteLoading(true)
+    try {
+      const company = await api.inviteMember(gameState.companyId, gameState.playerId, inviteName.trim(), inviteRole)
+      updateCompany(company)
+      setInviteName('')
+      alert('邀请成功！')
+    } catch (e: any) {
+      alert(e.message)
+    }
+    setInviteLoading(false)
+  }
+
+  const handleApproveExpense = async (expenseId: string) => {
+    if (!gameState.playerId) return
+    try {
+      const result = await api.approveExpense(expenseId, gameState.playerId)
+      if (result.company) updateCompany(result.company)
+      loadData()
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
+  const handleRejectExpense = async (expenseId: string) => {
+    if (!gameState.playerId) return
+    try {
+      await api.rejectExpense(expenseId, gameState.playerId)
+      loadData()
+    } catch (e: any) {
+      alert(e.message)
     }
   }
 
@@ -142,6 +185,76 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
               ))}
             </div>
           </div>
+
+          {gameState.role === 'ceo' && (
+            <div>
+              <h2 className="text-lg font-bold text-white mb-3">📋 成员管理</h2>
+              <div className="glass-panel p-4 space-y-3">
+                <div className="text-sm text-gray-400 mb-2">邀请新成员</div>
+                <input
+                  type="text"
+                  value={inviteName}
+                  onChange={e => setInviteName(e.target.value)}
+                  placeholder="输入玩家名称"
+                  className="input-idol text-sm w-full"
+                />
+                <div className="flex gap-2">
+                  <select
+                    value={inviteRole}
+                    onChange={e => setInviteRole(e.target.value)}
+                    className="input-idol text-sm flex-1"
+                  >
+                    <option value="agent">经纪人</option>
+                    <option value="finance">财务</option>
+                  </select>
+                  <button
+                    onClick={handleInvite}
+                    disabled={inviteLoading || !inviteName.trim()}
+                    className="btn-idol text-xs py-2 px-4"
+                  >
+                    {inviteLoading ? '邀请中...' : '邀请'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {gameState.role === 'finance' && (
+            <div>
+              <h2 className="text-lg font-bold text-white mb-3">💰 待审核支出</h2>
+              <div className="glass-panel p-4 space-y-3">
+                {pendingExpenses.length === 0 ? (
+                  <div className="text-gray-500 text-sm text-center py-4">暂无待审核支出</div>
+                ) : (
+                  pendingExpenses.map((exp: any) => (
+                    <div key={exp.id} className="border border-white/10 rounded-lg p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-white">{exp.description}</span>
+                        <span className="text-sm font-bold text-idol-gold">¥{exp.amount.toLocaleString()}</span>
+                      </div>
+                      <div className="text-xs text-gray-400">
+                        申请人: {exp.requestedBy} · {new Date(exp.requestedAt).toLocaleString()}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => handleApproveExpense(exp.id)}
+                          className="flex-1 text-xs py-1.5 rounded bg-green-500/20 text-green-400 hover:bg-green-500/30"
+                        >
+                          批准
+                        </button>
+                        <button
+                          onClick={() => handleRejectExpense(exp.id)}
+                          className="flex-1 text-xs py-1.5 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                        >
+                          驳回
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

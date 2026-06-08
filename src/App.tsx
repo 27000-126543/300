@@ -43,8 +43,14 @@ export default function App() {
       onRandomEvent((event: RandomEvent) => {
         setGameState(prev => ({
           ...prev,
-          notifications: [...prev.notifications.slice(-19), event],
+          notifications: [...prev.notifications.slice(-9), event],
         }))
+        setTimeout(() => {
+          setGameState(prev => ({
+            ...prev,
+            notifications: prev.notifications.filter(n => n.id !== event.id),
+          }))
+        }, 8000)
       })
       onTradeUpdate(() => {})
     }
@@ -96,6 +102,10 @@ export default function App() {
     }))
   }
 
+  const clearAllNotifications = () => {
+    setGameState(prev => ({ ...prev, notifications: [] }))
+  }
+
   const isLoggedIn = !!gameState.playerId
   const hasCompany = !!gameState.companyId
 
@@ -129,7 +139,10 @@ export default function App() {
 
       {gameState.notifications.length > 0 && (
         <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
-          {gameState.notifications.slice(-5).map((event, i) => (
+          <div className="flex justify-end">
+            <button onClick={clearAllNotifications} className="text-xs text-gray-500 hover:text-white bg-black/50 px-2 py-1 rounded">✕ 清除全部</button>
+          </div>
+          {gameState.notifications.slice(-3).map((event, i) => (
             <div
               key={event.id}
               className={`glass-panel p-3 animate-slide-up cursor-pointer ${
@@ -138,7 +151,7 @@ export default function App() {
                 event.type === 'discovery' ? 'border-l-4 border-green-400' :
                 'border-l-4 border-blue-400'
               }`}
-              onClick={() => clearNotification(gameState.notifications.length - 5 + i)}
+              onClick={() => clearNotification(gameState.notifications.length - 3 + i)}
             >
               <div className="text-xs text-gray-400">{event.type === 'viral' ? '🔥' : event.type === 'scandal' ? '⚠️' : event.type === 'discovery' ? '⭐' : '🎯'} 事件</div>
               <div className="font-bold text-sm">{event.title}</div>

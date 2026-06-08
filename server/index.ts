@@ -10,7 +10,8 @@ import {
   addConcert, getConcert, updateConcert, getActiveConcerts,
   addPlayer, getPlayer, updatePlayer,
   addAnnouncement, getAnnouncements,
-  getLeaderboard, advanceDay,
+  getLeaderboard, advanceDay, setDailyConcertId,
+  addPendingExpense, getPendingExpenses, approveExpense, rejectExpense,
 } from './store.js'
 import { createConcert, startConcert, processConcertTick, endConcert, addDanmaku, createJointConcert } from './concert.js'
 import { triggerRandomEvent, applyEventEffects } from './events.js'
@@ -75,6 +76,74 @@ app.get('/api/company/:id', (req, res) => {
   res.json(company)
 })
 
+app.get('/api/company/:id/public', (req, res) => {
+  const company = getCompany(req.params.id)
+  if (!company) return res.status(404).json({ error: '公司不存在' })
+
+  const trainees = getTraineesByCompany(company.id).map(t => ({
+    id: t.id,
+    name: t.name,
+    overallRating: t.overallRating,
+    popularity: t.popularity,
+    fans: t.fans,
+    age: t.age,
+    gender: t.gender,
+    recommendedPath: t.recommendedPath,
+    status: t.status,
+    salary: t.salary,
+  }))
+
+  const members = company.members.map(m => ({
+    name: m.name,
+    role: m.role,
+  }))
+
+  const recentConcerts = Array.from(getStore().concerts.values())
+    .filter(c => c.status === 'ended' && (c.hostCompanyId === company.id || c.jointCompanyIds.includes(company.id)))
+    .sort((a, b) => b.endTime - a.endTime)
+    .slice(0, 5)
+    .map(c => ({ id: c.id, name: c.name, revenue: c.revenue, rating: c.rating }))
+
+  res.json({
+    id: company.id,
+    name: company.name,
+    level: company.level,
+    reputation: company.reputation,
+    totalAssets: company.totalAssets,
+    concertRevenue: company.concertRevenue,
+    members,
+    trainees,
+    recentConcerts,
+  })
+})
+
+app.get('/api/trainee/:id/public', (req, res) => {
+  const trainee = getTrainee(req.params.id)
+  if (!trainee) return res.status(404).json({ error: '练习生不存在' })
+
+  const company = trainee.companyId ? getCompany(trainee.companyId) : null
+
+  const recentConcerts = Array.from(getStore().concerts.values())
+    .filter(c => c.status === 'ended' && c.performerIds.includes(trainee.id))
+    .sort((a, b) => b.endTime - a.endTime)
+    .slice(0, 5)
+    .map(c => ({ name: c.name, revenue: c.revenue, rating: c.rating }))
+
+  res.json({
+    id: trainee.id,
+    name: trainee.name,
+    age: trainee.age,
+    gender: trainee.gender,
+    overallRating: trainee.overallRating,
+    popularity: trainee.popularity,
+    fans: trainee.fans,
+    recommendedPath: trainee.recommendedPath,
+    companyId: trainee.companyId,
+    companyName: company?.name || null,
+    recentConcerts,
+  })
+})
+
 app.post('/api/company/:id/members', (req, res) => {
   const { playerId, targetPlayerId, role } = req.body
   const company = getCompany(req.params.id)
@@ -94,6 +163,32 @@ app.post('/api/company/:id/members', (req, res) => {
   res.json(company)
 })
 
+app.post('/api/company/:id/invite', (req, res) => {
+  const { inviterId, inviteeName, role } = req.body
+  const company = getCompany(req.params.id)
+  if (!company) return res.status(404).json({ error: '公司不存在' })
+
+  const inviter = getPlayer(inviterId)
+  if (!inviter || inviter.companyId !== company.id || inviter.role !== 'ceo') {
+    return res.status(403).json({ error: '只有CEO可以邀请成员' })
+  }
+
+  const store = getStore()
+  const invitee = Array.from(store.players.values()).find(p => p.name === inviteeName)
+  if (!invitee) return res.status(404).json({ error: '未找到该玩家' })
+  if (invitee.companyId) return res.status(400).json({ error: '该玩家已有公司' })
+
+  if (!['agent', 'finance'].includes(role)) {
+    return res.status(400).json({ error: '角色必须是经纪人或财务' })
+  }
+
+  company.members.push({ userId: invitee.id, name: invitee.name, role, joinedAt: Date.now() })
+  updateCompany(company.id, company)
+  updatePlayer(invitee.id, { companyId: company.id, role })
+  io.emit('member-joined', { companyId: company.id, member: { userId: invitee.id, name: invitee.name, role } })
+  res.json(company)
+})
+
 app.get('/api/trainees/available', (_req, res) => {
   res.json(getAvailableTrainees())
 })
@@ -105,8 +200,8 @@ app.get('/api/trainees/company/:companyId', (req, res) => {
 app.post('/api/trainees/recruit', (req, res) => {
   const { playerId, traineeId, companyId } = req.body
   const player = getPlayer(playerId)
-  if (!player || player.companyId !== companyId || player.role !== 'ceo') {
-    return res.status(403).json({ error: '只有CEO可以签约练习生' })
+  if (!player || player.companyId !== companyId || (player.role !== 'ceo' && player.role !== 'agent')) {
+    return res.status(403).json({ error: '只有CEO或经纪人可以签约练习生' })
   }
 
   const trainee = getTrainee(traineeId)
@@ -150,7 +245,17 @@ app.post('/api/trainees/release', (req, res) => {
 })
 
 app.post('/api/trainees/train', (req, res) => {
-  const { traineeId, focus } = req.body
+  const { traineeId, focus, playerId, companyId } = req.body
+  if (playerId && companyId) {
+    const player = getPlayer(playerId)
+    if (!player || player.companyId !== companyId || (player.role !== 'ceo' && player.role !== 'agent')) {
+      return res.status(403).json({ error: '只有CEO或经纪人可以安排训练' })
+    }
+    const trainee = getTrainee(traineeId)
+    if (!trainee || trainee.companyId !== companyId) {
+      return res.status(400).json({ error: '练习生不属于该公司' })
+    }
+  }
   const trainee = getTrainee(traineeId)
   if (!trainee) return res.status(404).json({ error: '练习生不存在' })
   if (trainee.stamina < 10) return res.status(400).json({ error: '体力不足' })
@@ -169,6 +274,68 @@ app.post('/api/trainees/rest', (req, res) => {
   const updated = restTrainee(trainee)
   updateTrainee(traineeId, updated)
   res.json(updated)
+})
+
+app.get('/api/company/:id/expenses/pending', (req, res) => {
+  const expenses = getPendingExpenses(req.params.id)
+  res.json(expenses)
+})
+
+app.post('/api/expenses/submit', (req, res) => {
+  const { companyId, description, amount, requestedBy } = req.body
+  const player = getPlayer(requestedBy)
+  if (!player || player.companyId !== companyId || (player.role !== 'agent' && player.role !== 'ceo')) {
+    return res.status(403).json({ error: '只有经纪人或CEO可以提交支出申请' })
+  }
+
+  const expense = {
+    id: `exp_${Date.now()}_${rand(100, 999)}`,
+    companyId,
+    description,
+    amount,
+    requestedBy,
+    requestedAt: Date.now(),
+    status: 'pending' as const,
+  }
+  addPendingExpense(expense)
+  io.emit('expense-submitted', expense)
+  res.json(expense)
+})
+
+app.post('/api/expenses/:expenseId/approve', (req, res) => {
+  const { playerId } = req.body
+  const expense = getStore().pendingExpenses.find(e => e.id === req.params.expenseId)
+  if (!expense) return res.status(404).json({ error: '支出申请不存在' })
+  if (expense.status !== 'pending') return res.status(400).json({ error: '该申请已处理' })
+
+  const player = getPlayer(playerId)
+  if (!player || player.companyId !== expense.companyId || player.role !== 'finance') {
+    return res.status(403).json({ error: '只有财务可以审批支出' })
+  }
+
+  const company = getCompany(expense.companyId)
+  if (!company) return res.status(404).json({ error: '公司不存在' })
+  if (company.funds < expense.amount) return res.status(400).json({ error: '公司资金不足' })
+
+  const approved = approveExpense(expense.id)
+  io.emit('expense-approved', approved)
+  res.json({ expense: approved, company: getCompany(expense.companyId) })
+})
+
+app.post('/api/expenses/:expenseId/reject', (req, res) => {
+  const { playerId } = req.body
+  const expense = getStore().pendingExpenses.find(e => e.id === req.params.expenseId)
+  if (!expense) return res.status(404).json({ error: '支出申请不存在' })
+  if (expense.status !== 'pending') return res.status(400).json({ error: '该申请已处理' })
+
+  const player = getPlayer(playerId)
+  if (!player || player.companyId !== expense.companyId || player.role !== 'finance') {
+    return res.status(403).json({ error: '只有财务可以审批支出' })
+  }
+
+  const rejected = rejectExpense(expense.id)
+  io.emit('expense-rejected', rejected)
+  res.json({ expense: rejected })
 })
 
 app.post('/api/concerts/create', (req, res) => {
@@ -200,6 +367,18 @@ app.post('/api/concerts/:id/end', (req, res) => {
 
 app.get('/api/concerts/active', (_req, res) => {
   res.json(getActiveConcerts())
+})
+
+app.get('/api/concerts/daily', (_req, res) => {
+  const store = getStore()
+  const concert = store.dailyConcertId ? getConcert(store.dailyConcertId) : null
+  res.json(concert)
+})
+
+app.get('/api/concerts/:id', (req, res) => {
+  const concert = getConcert(req.params.id)
+  if (!concert) return res.status(404).json({ error: '演唱会不存在' })
+  res.json(concert)
 })
 
 app.get('/api/trades', (_req, res) => {
@@ -317,6 +496,13 @@ setInterval(() => {
     const result = processConcertTick(concert.id)
     if (result) {
       io.to(`concert_${concert.id}`).emit('concert-tick', {
+        concertId: concert.id,
+        fansCount: result.concert.fansCount,
+        supportValue: result.concert.supportValue,
+        revenue: result.concert.revenue,
+      })
+      io.emit('concert-tick-global', {
+        concertId: concert.id,
         fansCount: result.concert.fansCount,
         supportValue: result.concert.supportValue,
         revenue: result.concert.revenue,
@@ -346,6 +532,48 @@ setInterval(() => {
 
 const PORT = 3001
 initGame()
+
+function createDailyConcert() {
+  const store = getStore()
+  const allTrainees = Array.from(store.trainees.values())
+  const availableTrainees = allTrainees.filter(t => t.companyId)
+  if (availableTrainees.length === 0) return null
+
+  const performerIds = availableTrainees.slice(0, Math.min(6, availableTrainees.length)).map(t => t.id)
+  const concert = createConcert('daily', [], performerIds)
+  concert.name = '全服演唱会'
+  updateConcert(concert.id, concert)
+
+  setDailyConcertId(concert.id)
+  addAnnouncement('🌟 全服演唱会已创建！即将开始！')
+  io.emit('daily-concert-created', concert)
+
+  const started = startConcert(concert.id)
+  if (started) {
+    io.emit('concert-started', started)
+  }
+
+  return concert
+}
+
+function ensureDailyConcert() {
+  const store = getStore()
+  if (store.dailyConcertId) {
+    const existing = getConcert(store.dailyConcertId)
+    if (existing) {
+      if (existing.status === 'preparing') {
+        startConcert(existing.id)
+        io.emit('concert-started', existing)
+      }
+      return
+    }
+  }
+  createDailyConcert()
+}
+
+ensureDailyConcert()
+setInterval(ensureDailyConcert, 24 * 60 * 60 * 1000)
+
 httpServer.listen(PORT, () => {
   console.log(`🎮 服务器运行在 http://localhost:${PORT}`)
 })

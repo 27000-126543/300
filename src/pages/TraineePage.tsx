@@ -15,6 +15,11 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
   const [tab, setTab] = useState<'my' | 'recruit'>('my')
   const [loading, setLoading] = useState(false)
   const [trainingFocus, setTrainingFocus] = useState<Record<string, TrainingPath>>({})
+  const [expenseDesc, setExpenseDesc] = useState('')
+  const [expenseAmount, setExpenseAmount] = useState('')
+  const [showExpenseForm, setShowExpenseForm] = useState<string | null>(null)
+
+  const role = gameState.role as string
 
   useEffect(() => {
     loadData()
@@ -59,7 +64,7 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
   const handleTrain = async (traineeId: string) => {
     const focus = trainingFocus[traineeId] || 'allround'
     try {
-      await api.trainTrainee(traineeId, focus)
+      await api.trainTrainee(traineeId, focus, gameState.playerId!, gameState.companyId!)
       loadData()
     } catch (e: any) {
       alert(e.message)
@@ -75,7 +80,24 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
     }
   }
 
+  const handleSubmitExpense = async (traineeId: string) => {
+    if (!gameState.companyId || !gameState.playerId || !expenseDesc.trim() || !expenseAmount) return
+    try {
+      await api.submitExpense(gameState.companyId, expenseDesc.trim(), Number(expenseAmount), gameState.playerId)
+      setShowExpenseForm(null)
+      setExpenseDesc('')
+      setExpenseAmount('')
+      alert('支出申请已提交，等待财务审批')
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
   const paths: TrainingPath[] = ['vocal', 'dance', 'acting', 'variety', 'allround']
+
+  const isCeo = role === 'ceo'
+  const isAgent = role === 'agent'
+  const isFinance = role === 'finance'
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 animate-slide-up">
@@ -93,14 +115,16 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
         >
           我的练习生 ({myTrainees.length})
         </button>
-        <button
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-            tab === 'recruit' ? 'bg-gradient-to-r from-idol-pink/20 to-idol-purple/20 text-white border border-idol-pink/30' : 'text-gray-400 hover:text-white bg-white/5'
-          }`}
-          onClick={() => setTab('recruit')}
-        >
-          招募市场 ({availableTrainees.length})
-        </button>
+        {!isFinance && (
+          <button
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+              tab === 'recruit' ? 'bg-gradient-to-r from-idol-pink/20 to-idol-purple/20 text-white border border-idol-pink/30' : 'text-gray-400 hover:text-white bg-white/5'
+            }`}
+            onClick={() => setTab('recruit')}
+          >
+            招募市场 ({availableTrainees.length})
+          </button>
+        )}
       </div>
 
       {tab === 'my' && (
@@ -115,36 +139,79 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
                 <TraineeCard
                   trainee={trainee}
                   actions={
-                    <>
-                      <select
-                        value={trainingFocus[trainee.id] || trainee.recommendedPath}
-                        onChange={e => setTrainingFocus(prev => ({ ...prev, [trainee.id]: e.target.value as TrainingPath }))}
-                        className="input-idol text-xs py-1 px-2 w-auto"
-                      >
-                        {paths.map(p => (
-                          <option key={p} value={p}>{PATH_LABELS[p]}</option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={() => handleTrain(trainee.id)}
-                        className="btn-idol text-xs py-1 px-3"
-                        disabled={trainee.stamina < 10}
-                      >
-                        💪 训练
-                      </button>
-                      <button
-                        onClick={() => handleRest(trainee.id)}
-                        className="btn-secondary text-xs py-1 px-3"
-                      >
-                        😴 休息
-                      </button>
-                      <button
-                        onClick={() => handleRelease(trainee.id)}
-                        className="text-xs py-1 px-3 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30"
-                      >
-                        解约
-                      </button>
-                    </>
+                    isFinance ? (
+                      <div className="text-xs text-gray-400">
+                        体力: {trainee.stamina} | 心情: {trainee.mood} | 综合评分: {trainee.overallRating}
+                      </div>
+                    ) : (
+                      <>
+                        <select
+                          value={trainingFocus[trainee.id] || trainee.recommendedPath}
+                          onChange={e => setTrainingFocus(prev => ({ ...prev, [trainee.id]: e.target.value as TrainingPath }))}
+                          className="input-idol text-xs py-1 px-2 w-auto"
+                        >
+                          {paths.map(p => (
+                            <option key={p} value={p}>{PATH_LABELS[p]}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => handleTrain(trainee.id)}
+                          className="btn-idol text-xs py-1 px-3"
+                          disabled={trainee.stamina < 10}
+                        >
+                          💪 训练
+                        </button>
+                        <button
+                          onClick={() => handleRest(trainee.id)}
+                          className="btn-secondary text-xs py-1 px-3"
+                        >
+                          😴 休息
+                        </button>
+                        {isCeo && (
+                          <button
+                            onClick={() => handleRelease(trainee.id)}
+                            className="text-xs py-1 px-3 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                          >
+                            解约
+                          </button>
+                        )}
+                        {isAgent && (
+                          <>
+                            <button
+                              onClick={() => setShowExpenseForm(showExpenseForm === trainee.id ? null : trainee.id)}
+                              className="text-xs py-1 px-3 rounded bg-idol-purple/20 text-idol-purple hover:bg-idol-purple/30"
+                            >
+                              📝 提交支出申请
+                            </button>
+                            {showExpenseForm === trainee.id && (
+                              <div className="col-span-full flex gap-2 items-center mt-2">
+                                <input
+                                  type="text"
+                                  value={expenseDesc}
+                                  onChange={e => setExpenseDesc(e.target.value)}
+                                  placeholder="支出描述"
+                                  className="input-idol text-xs flex-1"
+                                />
+                                <input
+                                  type="number"
+                                  value={expenseAmount}
+                                  onChange={e => setExpenseAmount(e.target.value)}
+                                  placeholder="金额"
+                                  className="input-idol text-xs w-24"
+                                />
+                                <button
+                                  onClick={() => handleSubmitExpense(trainee.id)}
+                                  className="btn-idol text-xs py-1 px-3"
+                                  disabled={!expenseDesc.trim() || !expenseAmount}
+                                >
+                                  提交
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )
                   }
                 />
               </div>
@@ -153,8 +220,13 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
         </div>
       )}
 
-      {tab === 'recruit' && (
+      {tab === 'recruit' && !isFinance && (
         <div className="space-y-4">
+          {isAgent && (
+            <div className="glass-panel p-4 text-center text-sm text-yellow-400 border border-yellow-400/20">
+              ⚠️ 签约需CEO审批 — 经纪人可发起签约，但需CEO确认
+            </div>
+          )}
           {loading ? (
             <div className="text-center py-12 text-gray-500">加载中...</div>
           ) : availableTrainees.length === 0 ? (
@@ -167,7 +239,7 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
                 key={trainee.id}
                 trainee={trainee}
                 actions={
-                  <>
+                  isCeo || isAgent ? (
                     <button
                       onClick={() => handleRecruit(trainee.id)}
                       className="btn-idol text-xs py-1 px-3"
@@ -175,7 +247,7 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
                     >
                       ✍️ 签约 (¥{(trainee.salary * 6).toLocaleString()})
                     </button>
-                  </>
+                  ) : null
                 }
               />
             ))

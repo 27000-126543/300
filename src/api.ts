@@ -25,8 +25,8 @@ export const api = {
     request<any>('/trainees/recruit', { method: 'POST', body: JSON.stringify({ playerId, traineeId, companyId }) }),
   releaseTrainee: (playerId: string, traineeId: string, companyId: string) =>
     request<any>('/trainees/release', { method: 'POST', body: JSON.stringify({ playerId, traineeId, companyId }) }),
-  trainTrainee: (traineeId: string, focus: string) =>
-    request<any>('/trainees/train', { method: 'POST', body: JSON.stringify({ traineeId, focus }) }),
+  trainTrainee: (traineeId: string, focus: string, playerId?: string, companyId?: string) =>
+    request<any>('/trainees/train', { method: 'POST', body: JSON.stringify({ traineeId, focus, playerId, companyId }) }),
   restTrainee: (traineeId: string) =>
     request<any>('/trainees/rest', { method: 'POST', body: JSON.stringify({ traineeId }) }),
   createConcert: (companyId: string, performerIds: string[]) =>
@@ -36,6 +36,8 @@ export const api = {
   startConcert: (id: string) => request<any>(`/concerts/${id}/start`, { method: 'POST' }),
   endConcert: (id: string) => request<any>(`/concerts/${id}/end`, { method: 'POST' }),
   getActiveConcerts: () => request<any>('/concerts/active'),
+  getConcert: (id: string) => request<any>(`/concerts/${id}`),
+  getDailyConcert: () => request<any>('/concerts/daily'),
   getTrades: () => request<any>('/trades'),
   listTrade: (sellerId: string, sellerCompanyId: string, type: string, traineeId: string | undefined, name: string, description: string) =>
     request<any>('/trades/list', { method: 'POST', body: JSON.stringify({ sellerId, sellerCompanyId, type, traineeId, name, description }) }),
@@ -47,4 +49,15 @@ export const api = {
   getEvents: () => request<any>('/events'),
   triggerEvent: (targetId: string, targetType: string) =>
     request<any>('/events/trigger', { method: 'POST', body: JSON.stringify({ targetId, targetType }) }),
+  inviteMember: (companyId: string, inviterId: string, inviteeName: string, role: string) =>
+    request<any>(`/company/${companyId}/invite`, { method: 'POST', body: JSON.stringify({ inviterId, inviteeName, role }) }),
+  getPendingExpenses: (companyId: string) => request<any>(`/company/${companyId}/expenses/pending`),
+  submitExpense: (companyId: string, description: string, amount: number, requestedBy: string) =>
+    request<any>('/expenses/submit', { method: 'POST', body: JSON.stringify({ companyId, description, amount, requestedBy }) }),
+  approveExpense: (expenseId: string, playerId: string) =>
+    request<any>(`/expenses/${expenseId}/approve`, { method: 'POST', body: JSON.stringify({ playerId }) }),
+  rejectExpense: (expenseId: string, playerId: string) =>
+    request<any>(`/expenses/${expenseId}/reject`, { method: 'POST', body: JSON.stringify({ playerId }) }),
+  getCompanyPublic: (id: string) => request<any>(`/company/${id}/public`),
+  getTraineePublic: (id: string) => request<any>(`/trainee/${id}/public`),
 }

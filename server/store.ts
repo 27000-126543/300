@@ -1,5 +1,15 @@
 import { Company, Trainee, Concert, RandomEvent, TradeItem, WeeklyReport, LeaderboardEntry, CompanyMember, UserRole } from '../src/types.js'
 
+interface PendingExpense {
+  id: string
+  companyId: string
+  description: string
+  amount: number
+  requestedBy: string
+  requestedAt: number
+  status: 'pending' | 'approved' | 'rejected'
+}
+
 interface Store {
   companies: Map<string, Company>
   trainees: Map<string, Trainee>
@@ -11,6 +21,7 @@ interface Store {
   announcements: { id: string; message: string; timestamp: number }[]
   dailyConcertId: string | null
   gameDay: number
+  pendingExpenses: PendingExpense[]
 }
 
 const store: Store = {
@@ -24,6 +35,7 @@ const store: Store = {
   announcements: [],
   dailyConcertId: null,
   gameDay: 1,
+  pendingExpenses: [],
 }
 
 export function getStore() { return store }
@@ -209,3 +221,35 @@ export function advanceDay() {
 }
 
 export function getGameDay() { return store.gameDay }
+
+export function setDailyConcertId(id: string | null) {
+  store.dailyConcertId = id
+}
+
+export function addPendingExpense(expense: PendingExpense) {
+  store.pendingExpenses.push(expense)
+}
+
+export function getPendingExpenses(companyId: string) {
+  return store.pendingExpenses.filter(e => e.companyId === companyId && e.status === 'pending')
+}
+
+export function approveExpense(id: string) {
+  const expense = store.pendingExpenses.find(e => e.id === id)
+  if (expense) {
+    expense.status = 'approved'
+    const company = store.companies.get(expense.companyId)
+    if (company) {
+      company.funds -= expense.amount
+      company.totalAssets -= expense.amount
+      store.companies.set(expense.companyId, company)
+    }
+  }
+  return expense
+}
+
+export function rejectExpense(id: string) {
+  const expense = store.pendingExpenses.find(e => e.id === id)
+  if (expense) expense.status = 'rejected'
+  return expense
+}
