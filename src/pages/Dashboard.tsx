@@ -17,7 +17,7 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
   const [inviteRole, setInviteRole] = useState('agent')
   const [inviteLoading, setInviteLoading] = useState(false)
   const [pendingExpenses, setPendingExpenses] = useState<any[]>([])
-
+  const [pendingSignings, setPendingSignings] = useState<any[]>([])
   useEffect(() => {
     loadData()
   }, [])
@@ -37,10 +37,18 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
         const t = await api.getCompanyTrainees(gameState.companyId)
         setTrainees(t)
       } catch (e) { /* ignore */ }
-      try {
-        const expenses = await api.getPendingExpenses(gameState.companyId)
-        setPendingExpenses(expenses)
-      } catch (e) { /* ignore */ }
+      if (gameState.role === 'finance') {
+        try {
+          const expenses = await api.getPendingExpenses(gameState.companyId)
+          setPendingExpenses(expenses)
+        } catch (e) { /* ignore */ }
+      }
+      if (gameState.role === 'ceo') {
+        try {
+          const signings = await api.getPendingSignings(gameState.companyId)
+          setPendingSignings(signings)
+        } catch (e) { /* ignore */ }
+      }
     }
   }
 
@@ -73,6 +81,27 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
     if (!gameState.playerId) return
     try {
       await api.rejectExpense(expenseId, gameState.playerId)
+      loadData()
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
+  const handleApproveSigning = async (signingId: string) => {
+    if (!gameState.playerId) return
+    try {
+      const result = await api.approveSigning(signingId, gameState.playerId)
+      if (result.company) updateCompany(result.company)
+      loadData()
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
+  const handleRejectSigning = async (signingId: string) => {
+    if (!gameState.playerId) return
+    try {
+      await api.rejectSigning(signingId, gameState.playerId)
       loadData()
     } catch (e: any) {
       alert(e.message)
@@ -216,6 +245,38 @@ export default function Dashboard({ gameState, updateCompany }: Props) {
                   </button>
                 </div>
               </div>
+              {pendingSignings.length > 0 && (
+                <div className="mt-4">
+                  <h2 className="text-lg font-bold text-white mb-3">✍️ 待审批签约</h2>
+                  <div className="glass-panel p-4 space-y-2">
+                    {pendingSignings.map((s: any) => (
+                      <div key={s.id} className="border border-white/10 rounded-lg p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-medium text-white">{s.traineeName}</span>
+                          <span className="text-sm font-bold text-idol-gold">¥{s.cost.toLocaleString()}</span>
+                        </div>
+                        <div className="text-xs text-gray-400">
+                          申请人: {s.requestedByName} · {new Date(s.requestedAt).toLocaleString()}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleApproveSigning(s.id)}
+                            className="flex-1 text-xs py-1.5 rounded bg-green-500/20 text-green-400 hover:bg-green-500/30"
+                          >
+                            批准签约
+                          </button>
+                          <button
+                            onClick={() => handleRejectSigning(s.id)}
+                            className="flex-1 text-xs py-1.5 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                          >
+                            拒绝
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

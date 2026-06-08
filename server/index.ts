@@ -12,6 +12,7 @@ import {
   addAnnouncement, getAnnouncements,
   getLeaderboard, advanceDay, setDailyConcertId,
   addPendingExpense, getPendingExpenses, approveExpense, rejectExpense,
+  addPendingSigning, getPendingSignings, getPendingSigning,
 } from './store.js'
 import { createConcert, startConcert, processConcertTick, endConcert, addDanmaku, createJointConcert } from './concert.js'
 import { triggerRandomEvent, applyEventEffects } from './events.js'
@@ -211,7 +212,25 @@ app.post('/api/trainees/recruit', (req, res) => {
   if (!company) return res.status(404).json({ error: '公司不存在' })
   if (company.funds < trainee.salary * 6) return res.status(400).json({ error: '资金不足，需要至少6个月薪资' })
 
+  if (player.role === 'agent') {
+    const signing = {
+      id: `sign_${Date.now()}_${rand(100, 999)}`,
+      companyId,
+      traineeId,
+      traineeName: trainee.name,
+      cost: trainee.salary * 6,
+      requestedBy: playerId,
+      requestedByName: player.name,
+      requestedAt: Date.now(),
+      status: 'pending' as const,
+    }
+    addPendingSigning(signing)
+    io.emit('signing-submitted', signing)
+    return res.json({ type: 'pending', signing, message: '签约申请已提交，等待CEO审批' })
+  }
+
   company.funds -= trainee.salary * 6
+  company.totalAssets -= trainee.salary * 6
   company.traineeIds.push(traineeId)
   trainee.companyId = companyId
   trainee.contractExpiry = Date.now() + 365 * 24 * 60 * 60 * 1000
@@ -219,7 +238,8 @@ app.post('/api/trainees/recruit', (req, res) => {
   updateTrainee(traineeId, trainee)
   addAnnouncement(`✍️ ${trainee.name} 正式签约 ${company.name}！`)
   io.emit('trainee-recruited', trainee)
-  res.json({ company, trainee })
+  tryEnsureDailyConcert()
+  res.json({ type: 'direct', company, trainee })
 })
 
 app.post('/api/trainees/release', (req, res) => {
@@ -336,6 +356,63 @@ app.post('/api/expenses/:expenseId/reject', (req, res) => {
   const rejected = rejectExpense(expense.id)
   io.emit('expense-rejected', rejected)
   res.json({ expense: rejected })
+})
+
+app.get('/api/company/:id/signings/pending', (req, res) => {
+  const signings = getPendingSignings(req.params.id)
+  res.json(signings)
+})
+
+app.post('/api/signings/:signingId/approve', (req, res) => {
+  const { playerId } = req.body
+  const signing = getPendingSigning(req.params.signingId)
+  if (!signing) return res.status(404).json({ error: '签约申请不存在' })
+  if (signing.status !== 'pending') return res.status(400).json({ error: '该申请已处理' })
+
+  const player = getPlayer(playerId)
+  if (!player || player.companyId !== signing.companyId || player.role !== 'ceo') {
+    return res.status(403).json({ error: '只有CEO可以审批签约申请' })
+  }
+
+  const trainee = getTrainee(signing.traineeId)
+  if (!trainee || trainee.companyId) {
+    signing.status = 'rejected'
+    return res.status(400).json({ error: '练习生已被签约' })
+  }
+
+  const company = getCompany(signing.companyId)
+  if (!company) return res.status(404).json({ error: '公司不存在' })
+  if (company.funds < signing.cost) return res.status(400).json({ error: '公司资金不足' })
+
+  signing.status = 'approved'
+  company.funds -= signing.cost
+  company.totalAssets -= signing.cost
+  company.traineeIds.push(trainee.id)
+  trainee.companyId = company.id
+  trainee.contractExpiry = Date.now() + 365 * 24 * 60 * 60 * 1000
+  updateCompany(company.id, company)
+  updateTrainee(trainee.id, trainee)
+  addAnnouncement(`✍️ ${trainee.name} 正式签约 ${company.name}！`)
+  io.emit('signing-approved', { signing, company, trainee })
+  io.emit('trainee-recruited', trainee)
+  tryEnsureDailyConcert()
+  res.json({ signing, company, trainee })
+})
+
+app.post('/api/signings/:signingId/reject', (req, res) => {
+  const { playerId } = req.body
+  const signing = getPendingSigning(req.params.signingId)
+  if (!signing) return res.status(404).json({ error: '签约申请不存在' })
+  if (signing.status !== 'pending') return res.status(400).json({ error: '该申请已处理' })
+
+  const player = getPlayer(playerId)
+  if (!player || player.companyId !== signing.companyId || player.role !== 'ceo') {
+    return res.status(403).json({ error: '只有CEO可以审批签约申请' })
+  }
+
+  signing.status = 'rejected'
+  io.emit('signing-rejected', signing)
+  res.json({ signing })
 })
 
 app.post('/api/concerts/create', (req, res) => {
@@ -461,10 +538,25 @@ io.on('connection', (socket) => {
     if (concert && concert.status === 'live') {
       concert.supportValue += data.amount
       concert.revenue += data.amount * 10
+      if (concert.performerIds.length > 0 && concert.performerStats) {
+        const totalRating = concert.performerIds
+          .map(id => getTrainee(id))
+          .filter(Boolean)
+          .reduce((sum, t) => sum + (t?.overallRating || 0), 0) || 1
+        for (const pid of concert.performerIds) {
+          const trainee = getTrainee(pid)
+          if (trainee && concert.performerStats[pid]) {
+            const ratio = trainee.overallRating / totalRating
+            concert.performerStats[pid].supportContributed += Math.round(data.amount * ratio)
+            concert.performerStats[pid].revenueContributed += Math.round(data.amount * 10 * ratio)
+          }
+        }
+      }
       updateConcert(data.concertId, concert)
       io.to(`concert_${data.concertId}`).emit('support-update', {
         supportValue: concert.supportValue,
         revenue: concert.revenue,
+        performerStats: concert.performerStats,
       })
     }
   })
@@ -500,12 +592,14 @@ setInterval(() => {
         fansCount: result.concert.fansCount,
         supportValue: result.concert.supportValue,
         revenue: result.concert.revenue,
+        performerStats: result.concert.performerStats,
       })
       io.emit('concert-tick-global', {
         concertId: concert.id,
         fansCount: result.concert.fansCount,
         supportValue: result.concert.supportValue,
         revenue: result.concert.revenue,
+        performerStats: result.concert.performerStats,
       })
       if (result.event) {
         io.emit('random-event', result.event)
@@ -568,6 +662,20 @@ function ensureDailyConcert() {
       return
     }
   }
+  createDailyConcert()
+}
+
+function tryEnsureDailyConcert() {
+  const store = getStore()
+  const allTrainees = Array.from(store.trainees.values())
+  const availableTrainees = allTrainees.filter(t => t.companyId)
+  if (availableTrainees.length === 0) return
+
+  if (store.dailyConcertId) {
+    const existing = getConcert(store.dailyConcertId)
+    if (existing && existing.status !== 'ended') return
+  }
+
   createDailyConcert()
 }
 

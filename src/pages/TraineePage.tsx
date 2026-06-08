@@ -18,6 +18,8 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
   const [expenseDesc, setExpenseDesc] = useState('')
   const [expenseAmount, setExpenseAmount] = useState('')
   const [showExpenseForm, setShowExpenseForm] = useState<string | null>(null)
+  const [pendingSignings, setPendingSignings] = useState<any[]>([])
+  const [signingSubmitting, setSigningSubmitting] = useState<string | null>(null)
 
   const role = gameState.role as string
 
@@ -35,6 +37,12 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
       setAvailableTrainees(available)
       setMyTrainees(my)
     } catch (e) { /* ignore */ }
+    if (role === 'ceo' && gameState.companyId) {
+      try {
+        const signings = await api.getPendingSignings(gameState.companyId)
+        setPendingSignings(signings)
+      } catch (e) { /* ignore */ }
+    }
     setLoading(false)
   }
 
@@ -42,7 +50,11 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
     if (!gameState.playerId || !gameState.companyId) return
     try {
       const result = await api.recruitTrainee(gameState.playerId, traineeId, gameState.companyId)
-      updateCompany(result.company)
+      if (result.type === 'pending') {
+        alert('签约申请已提交，等待CEO审批')
+      } else {
+        updateCompany(result.company)
+      }
       loadData()
     } catch (e: any) {
       alert(e.message)
@@ -88,6 +100,27 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
       setExpenseDesc('')
       setExpenseAmount('')
       alert('支出申请已提交，等待财务审批')
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
+  const handleApproveSigning = async (signingId: string) => {
+    if (!gameState.playerId) return
+    try {
+      const result = await api.approveSigning(signingId, gameState.playerId)
+      if (result.company) updateCompany(result.company)
+      loadData()
+    } catch (e: any) {
+      alert(e.message)
+    }
+  }
+
+  const handleRejectSigning = async (signingId: string) => {
+    if (!gameState.playerId) return
+    try {
+      await api.rejectSigning(signingId, gameState.playerId)
+      loadData()
     } catch (e: any) {
       alert(e.message)
     }
@@ -224,7 +257,35 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
         <div className="space-y-4">
           {isAgent && (
             <div className="glass-panel p-4 text-center text-sm text-yellow-400 border border-yellow-400/20">
-              ⚠️ 签约需CEO审批 — 经纪人可发起签约，但需CEO确认
+              ⚠️ 签约需CEO审批 — 经纪人可发起签约申请，由CEO确认后正式签约
+            </div>
+          )}
+          {isCeo && pendingSignings.length > 0 && (
+            <div className="glass-panel p-4">
+              <h3 className="font-bold text-white mb-3">📋 待审批签约申请</h3>
+              <div className="space-y-2">
+                {pendingSignings.map((s: any) => (
+                  <div key={s.id} className="flex items-center gap-3 bg-white/5 rounded-lg p-3">
+                    <div className="flex-1">
+                      <span className="font-medium text-white">{s.traineeName}</span>
+                      <span className="text-xs text-idol-gold ml-2">¥{s.cost.toLocaleString()}</span>
+                      <span className="text-xs text-gray-400 ml-2">申请人: {s.requestedByName}</span>
+                    </div>
+                    <button
+                      onClick={() => handleApproveSigning(s.id)}
+                      className="text-xs py-1 px-3 rounded bg-green-500/20 text-green-400 hover:bg-green-500/30"
+                    >
+                      批准签约
+                    </button>
+                    <button
+                      onClick={() => handleRejectSigning(s.id)}
+                      className="text-xs py-1 px-3 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
           {loading ? (
@@ -239,13 +300,21 @@ export default function TraineePage({ gameState, updateCompany }: Props) {
                 key={trainee.id}
                 trainee={trainee}
                 actions={
-                  isCeo || isAgent ? (
+                  isCeo ? (
                     <button
                       onClick={() => handleRecruit(trainee.id)}
                       className="btn-idol text-xs py-1 px-3"
                       disabled={!gameState.companyId || (gameState.company?.funds || 0) < trainee.salary * 6}
                     >
                       ✍️ 签约 (¥{(trainee.salary * 6).toLocaleString()})
+                    </button>
+                  ) : isAgent ? (
+                    <button
+                      onClick={() => handleRecruit(trainee.id)}
+                      className="text-xs py-1 px-3 rounded bg-idol-purple/20 text-idol-purple hover:bg-idol-purple/30"
+                      disabled={!gameState.companyId || (gameState.company?.funds || 0) < trainee.salary * 6 || signingSubmitting === trainee.id}
+                    >
+                      {signingSubmitting === trainee.id ? '提交中...' : '📝 申请签约 (¥' + (trainee.salary * 6).toLocaleString() + ')'}
                     </button>
                   ) : null
                 }

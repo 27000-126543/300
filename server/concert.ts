@@ -8,6 +8,10 @@ function rand(min: number, max: number) {
 
 export function createConcert(hostCompanyId: string, jointCompanyIds: string[] = [], performerIds: string[]): Concert {
   const host = getCompany(hostCompanyId)
+  const performerStats: Record<string, { fansGrowth: number; supportContributed: number; revenueContributed: number }> = {}
+  for (const pid of performerIds) {
+    performerStats[pid] = { fansGrowth: 0, supportContributed: 0, revenueContributed: 0 }
+  }
   const concert: Concert = {
     id: `concert_${Date.now()}_${rand(1000, 9999)}`,
     name: `${host?.name || '未知'}演唱会`,
@@ -22,6 +26,7 @@ export function createConcert(hostCompanyId: string, jointCompanyIds: string[] =
     danmaku: [],
     revenue: 0,
     rating: 0,
+    performerStats,
   }
   addConcert(concert)
   return concert
@@ -36,6 +41,10 @@ export function startConcert(concertId: string): Concert | null {
   concert.fansCount = 0
   concert.supportValue = 0
   concert.revenue = 0
+  concert.performerStats = {}
+  for (const pid of concert.performerIds) {
+    concert.performerStats[pid] = { fansGrowth: 0, supportContributed: 0, revenueContributed: 0 }
+  }
 
   updateConcert(concertId, concert)
   addAnnouncement(`🎵 演唱会「${concert.name}」正式开始！`)
@@ -51,13 +60,25 @@ export function processConcertTick(concertId: string): { concert: Concert; event
   concert.supportValue += rand(100, 2000)
   concert.revenue += rand(500, 5000)
 
+  if (!concert.performerStats) concert.performerStats = {}
   const performers = concert.performerIds.map(id => getTrainee(id)).filter(Boolean)
+  const totalRating = performers.reduce((sum, p) => sum + (p?.overallRating || 0), 0) || 1
   for (const performer of performers) {
     if (performer) {
-      performer.fans += rand(10, 200)
+      const ratio = performer.overallRating / totalRating
+      const pFans = rand(10, 200)
+      const pSupport = Math.round(rand(20, 400) * ratio)
+      const pRevenue = Math.round(rand(100, 1000) * ratio)
+      performer.fans += pFans
       performer.popularity = Math.min(100, performer.popularity + randFloat(0.1, 0.5))
       performer.mood = Math.min(100, performer.mood + 1)
       updateTrainee(performer.id, performer)
+      if (!concert.performerStats[performer.id]) {
+        concert.performerStats[performer.id] = { fansGrowth: 0, supportContributed: 0, revenueContributed: 0 }
+      }
+      concert.performerStats[performer.id].fansGrowth += pFans
+      concert.performerStats[performer.id].supportContributed += pSupport
+      concert.performerStats[performer.id].revenueContributed += pRevenue
     }
   }
 

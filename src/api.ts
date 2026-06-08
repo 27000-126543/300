@@ -60,4 +60,9 @@ export const api = {
     request<any>(`/expenses/${expenseId}/reject`, { method: 'POST', body: JSON.stringify({ playerId }) }),
   getCompanyPublic: (id: string) => request<any>(`/company/${id}/public`),
   getTraineePublic: (id: string) => request<any>(`/trainee/${id}/public`),
+  getPendingSignings: (companyId: string) => request<any>(`/company/${companyId}/signings/pending`),
+  approveSigning: (signingId: string, playerId: string) =>
+    request<any>(`/signings/${signingId}/approve`, { method: 'POST', body: JSON.stringify({ playerId }) }),
+  rejectSigning: (signingId: string, playerId: string) =>
+    request<any>(`/signings/${signingId}/reject`, { method: 'POST', body: JSON.stringify({ playerId }) }),
 }

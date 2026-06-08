@@ -10,6 +10,18 @@ interface PendingExpense {
   status: 'pending' | 'approved' | 'rejected'
 }
 
+interface PendingSigning {
+  id: string
+  companyId: string
+  traineeId: string
+  traineeName: string
+  cost: number
+  requestedBy: string
+  requestedByName: string
+  requestedAt: number
+  status: 'pending' | 'approved' | 'rejected'
+}
+
 interface Store {
   companies: Map<string, Company>
   trainees: Map<string, Trainee>
@@ -22,6 +34,7 @@ interface Store {
   dailyConcertId: string | null
   gameDay: number
   pendingExpenses: PendingExpense[]
+  pendingSignings: PendingSigning[]
 }
 
 const store: Store = {
@@ -36,6 +49,7 @@ const store: Store = {
   dailyConcertId: null,
   gameDay: 1,
   pendingExpenses: [],
+  pendingSignings: [],
 }
 
 export function getStore() { return store }
@@ -252,4 +266,16 @@ export function rejectExpense(id: string) {
   const expense = store.pendingExpenses.find(e => e.id === id)
   if (expense) expense.status = 'rejected'
   return expense
+}
+
+export function addPendingSigning(signing: PendingSigning) {
+  store.pendingSignings.push(signing)
+}
+
+export function getPendingSignings(companyId: string) {
+  return store.pendingSignings.filter(s => s.companyId === companyId && s.status === 'pending')
+}
+
+export function getPendingSigning(id: string) {
+  return store.pendingSignings.find(s => s.id === id)
 }

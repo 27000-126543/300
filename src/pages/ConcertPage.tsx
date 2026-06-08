@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
 import { GameState } from '../App'
-import { Concert, Trainee, Danmaku } from '../types'
+import { Concert, Trainee, Danmaku, PerformerStats } from '../types'
 import {
   joinConcert, leaveConcert, sendDanmaku,
   onConcertTick, onConcertTickGlobal, onDanmaku, sendSupport,
@@ -21,8 +21,10 @@ interface PerformerRanking {
   overallRating: number
   supportContributed: number
   fansGrowth: number
-  revenue: number
+  revenueContributed: number
 }
+
+type RankingSortMode = 'support' | 'fans' | 'revenue'
 
 export default function ConcertPage({ gameState, updateCompany }: Props) {
   const [myTrainees, setMyTrainees] = useState<Trainee[]>([])
@@ -35,6 +37,8 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
   const [partnerCompanyId, setPartnerCompanyId] = useState('')
   const [dailyConcert, setDailyConcert] = useState<Concert | null>(null)
   const [performerRankings, setPerformerRankings] = useState<PerformerRanking[]>([])
+  const [rankingSortMode, setRankingSortMode] = useState<RankingSortMode>('support')
+  const [rankingTraineeNames, setRankingTraineeNames] = useState<Record<string, string>>({})
   const danmakuRef = useRef<HTMLDivElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const selectedConcertIdRef = useRef<string | null>(null)
@@ -63,31 +67,30 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
       return
     }
     try {
-      const allTrainees: Trainee[] = [...myTrainees]
+      const traineeMap: Record<string, Trainee> = {}
       if (gameState.companyId) {
         try {
           const companyTrainees = await api.getCompanyTrainees(gameState.companyId)
-          for (const t of companyTrainees) {
-            if (!allTrainees.some(at => at.id === t.id)) allTrainees.push(t)
-          }
+          for (const t of companyTrainees) traineeMap[t.id] = t
         } catch (_e) { /* ignore */ }
       }
       const rankings: PerformerRanking[] = concert.performerIds.map(pid => {
-        const trainee = allTrainees.find(t => t.id === pid)
+        const trainee = traineeMap[pid]
+        const stats = concert.performerStats?.[pid]
         return {
           id: pid,
           name: trainee?.name || `练习生#${pid.slice(-4)}`,
           companyId: trainee?.companyId || concert.hostCompanyId,
           companyName: '',
           overallRating: trainee?.overallRating || 0,
-          supportContributed: concert.supportValue,
-          fansGrowth: concert.fansCount,
-          revenue: concert.revenue,
+          supportContributed: stats?.supportContributed || 0,
+          fansGrowth: stats?.fansGrowth || 0,
+          revenueContributed: stats?.revenueContributed || 0,
         }
       })
       setPerformerRankings(rankings)
     } catch (e) { /* ignore */ }
-  }, [myTrainees, gameState.companyId])
+  }, [gameState.companyId])
 
   const fetchSelectedConcert = useCallback(async () => {
     const id = selectedConcertIdRef.current
@@ -107,32 +110,35 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
     onConcertTick((data: any) => {
       const id = data.concertId
       if (!id) return
+      const statsUpdate = data.performerStats ? { performerStats: data.performerStats } : {}
       setSelectedConcert(prev => {
         if (prev && prev.id === id) {
-          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue, ...statsUpdate }
         }
         return prev
       })
-      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue } : c))
+      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue, ...statsUpdate } : c))
     })
 
     onConcertTickGlobal((data: any) => {
       const id = data.concertId
       if (!id) return
-      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue } : c))
-      setDailyConcert(prev => prev && prev.id === id ? { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue } : prev)
+      const statsUpdate = data.performerStats ? { performerStats: data.performerStats } : {}
+      setActiveConcerts(prev => prev.map(c => c.id === id ? { ...c, fansCount: data.fansCount ?? c.fansCount, supportValue: data.supportValue ?? c.supportValue, revenue: data.revenue ?? c.revenue, ...statsUpdate } : c))
+      setDailyConcert(prev => prev && prev.id === id ? { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue, ...statsUpdate } : prev)
       setSelectedConcert(prev => {
         if (prev && prev.id === id) {
-          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+          return { ...prev, fansCount: data.fansCount ?? prev.fansCount, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue, ...statsUpdate }
         }
         return prev
       })
     })
 
     onSupportUpdate((data: any) => {
+      const statsUpdate = data.performerStats ? { performerStats: data.performerStats } : {}
       setSelectedConcert(prev => {
         if (!prev) return prev
-        return { ...prev, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue }
+        return { ...prev, supportValue: data.supportValue ?? prev.supportValue, revenue: data.revenue ?? prev.revenue, ...statsUpdate }
       })
     })
 
@@ -181,9 +187,40 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
 
   useEffect(() => {
     if (selectedConcert && selectedConcert.status === 'live') {
-      buildPerformerRankings(selectedConcert)
+      const buildRankings = async () => {
+        const nameMap: Record<string, string> = { ...rankingTraineeNames }
+        for (const t of myTrainees) {
+          nameMap[t.id] = t.name
+        }
+        for (const pid of selectedConcert.performerIds) {
+          if (!nameMap[pid]) {
+            try {
+              const info = await api.getTraineePublic(pid)
+              nameMap[pid] = info.name
+            } catch (_e) {
+              nameMap[pid] = `练习生#${pid.slice(-4)}`
+            }
+          }
+        }
+        setRankingTraineeNames(nameMap)
+        const rankings: PerformerRanking[] = selectedConcert.performerIds.map(pid => {
+          const stats = selectedConcert.performerStats?.[pid]
+          return {
+            id: pid,
+            name: nameMap[pid] || `练习生#${pid.slice(-4)}`,
+            companyId: myTrainees.find(t => t.id === pid)?.companyId || selectedConcert.hostCompanyId,
+            companyName: '',
+            overallRating: myTrainees.find(t => t.id === pid)?.overallRating || 0,
+            supportContributed: stats?.supportContributed || 0,
+            fansGrowth: stats?.fansGrowth || 0,
+            revenueContributed: stats?.revenueContributed || 0,
+          }
+        })
+        setPerformerRankings(rankings)
+      }
+      buildRankings()
     }
-  }, [selectedConcert?.id, selectedConcert?.fansCount, selectedConcert?.supportValue, selectedConcert?.revenue])
+  }, [selectedConcert?.id, selectedConcert?.performerStats, selectedConcert?.status === 'live'])
 
   const handleCreateConcert = async () => {
     if (!gameState.companyId || selectedPerformers.length === 0) return
@@ -263,31 +300,68 @@ export default function ConcertPage({ gameState, updateCompany }: Props) {
 
   const renderLiveRanking = () => {
     if (performerRankings.length === 0) return null
+
+    const sortFns: Record<RankingSortMode, (a: PerformerRanking, b: PerformerRanking) => number> = {
+      support: (a, b) => b.supportContributed - a.supportContributed,
+      fans: (a, b) => b.fansGrowth - a.fansGrowth,
+      revenue: (a, b) => b.revenueContributed - a.revenueContributed,
+    }
+    const sortLabels: Record<RankingSortMode, string> = {
+      support: '应援值',
+      fans: '粉丝增长',
+      revenue: '演唱会收入',
+    }
+
+    const sorted = [...performerRankings].sort(sortFns[rankingSortMode])
+
     return (
       <div className="glass-panel p-4">
-        <h3 className="font-bold text-white mb-3">🏆 实时演出排名</h3>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-bold text-white">🏆 实时演出排名</h3>
+          <div className="flex gap-1">
+            {(['support', 'fans', 'revenue'] as RankingSortMode[]).map(mode => (
+              <button
+                key={mode}
+                onClick={() => setRankingSortMode(mode)}
+                className={`text-xs px-3 py-1 rounded-full transition-all ${
+                  rankingSortMode === mode
+                    ? 'bg-idol-pink/20 text-idol-pink border border-idol-pink/30'
+                    : 'text-gray-400 bg-white/5 hover:text-white'
+                }`}
+              >
+                {sortLabels[mode]}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="space-y-2">
-          {performerRankings
-            .sort((a, b) => b.overallRating - a.overallRating)
-            .map((p, idx) => (
-              <div key={p.id} className="flex items-center gap-3 bg-white/5 rounded-lg p-3">
-                <span className={`text-lg font-bold w-8 text-center ${idx === 0 ? 'text-yellow-400' : idx === 1 ? 'text-gray-300' : idx === 2 ? 'text-amber-600' : 'text-gray-500'}`}>
-                  {idx + 1}
-                </span>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-white">{p.name}</span>
-                    <span className="text-xs text-gray-400">{p.companyName || '—'}</span>
-                  </div>
-                  <div className="flex gap-4 text-xs text-gray-400 mt-1">
-                    <span>实力 {p.overallRating}</span>
-                    <span>粉丝 +{p.fansGrowth.toLocaleString()}</span>
-                    <span>应援 {p.supportContributed.toLocaleString()}</span>
-                    <span>收入 ¥{p.revenue.toLocaleString()}</span>
-                  </div>
+          {sorted.map((p, idx) => (
+            <div key={p.id} className="flex items-center gap-3 bg-white/5 rounded-lg p-3">
+              <span className={`text-lg font-bold w-8 text-center ${idx === 0 ? 'text-yellow-400' : idx === 1 ? 'text-gray-300' : idx === 2 ? 'text-amber-600' : 'text-gray-500'}`}>
+                {idx + 1}
+              </span>
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-white">{p.name}</span>
+                  <span className="text-xs text-gray-400">{p.companyName || '—'}</span>
+                </div>
+                <div className="flex gap-4 text-xs text-gray-400 mt-1">
+                  <span className={rankingSortMode === 'support' ? 'text-idol-gold font-medium' : ''}>
+                    应援 {p.supportContributed.toLocaleString()}
+                  </span>
+                  <span className={rankingSortMode === 'fans' ? 'text-idol-pink font-medium' : ''}>
+                    粉丝 +{p.fansGrowth.toLocaleString()}
+                  </span>
+                  <span className={rankingSortMode === 'revenue' ? 'text-idol-blue font-medium' : ''}>
+                    收入 ¥{p.revenueContributed.toLocaleString()}
+                  </span>
                 </div>
               </div>
-            ))}
+              <div className="text-xs text-gray-500">
+                实力 {p.overallRating}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     )

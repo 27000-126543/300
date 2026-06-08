@@ -72,6 +72,12 @@ export interface CompanyMember {
   joinedAt: number
 }
 
+export interface PerformerStats {
+  fansGrowth: number
+  supportContributed: number
+  revenueContributed: number
+}
+
 export interface Concert {
   id: string
   name: string
@@ -86,6 +92,7 @@ export interface Concert {
   danmaku: Danmaku[]
   revenue: number
   rating: number
+  performerStats: Record<string, PerformerStats>
 }
 
 export interface Danmaku {
